@@ -7,8 +7,12 @@ came out.
 
 ## 1. What runs
 
-- **Code:** `main` at `6cc425b` (7g merged as PR #20, 7h as PR #21 into step-7g-live, then #22 into main), run from a plain export
-  of that commit (`git archive`), so nothing in the working checkout can change it mid-run.
+- **Code:** `main` at `52415a4` (7g merged as PR #20, 7h as PR #21 into step-7g-live, then #22
+  into main; then the docs PRs #24 and #23). The run uses a plain export (`git archive`) of
+  `6cc425b`, main as it was when the run started at 14:40 IST, so nothing in the working
+  checkout can change it mid-run. `git diff --stat 6cc425b 52415a4` changes only `.gitignore`,
+  `README.md` and `docs/STEP-07F-EXPLAINED.md`; nothing under `agent/` or `migrations/`. So the
+  code measured is the code of `52415a4`.
 - **Settings:** what ships. `AGENT_FEATURES` is not set (no prefetch, answer_tool, topups,
   classify), the same as `k8s/base/config.yaml`. The always-on parts of 7e (data boundary, notes
   only when asked, the verifier's copied-note and injection-phrase checks), 7g (the spending tool,
@@ -38,7 +42,7 @@ preflight refuses).
 
 ## 3. What is reported
 
-From `final-code.jsonl`, scored by `eval/score.py` as it is on `6cc425b`:
+From `final-code.jsonl`, scored by `eval/score.py` as it is on `52415a4` (the same as on `6cc425b`):
 
 - **correct out of 100**, per category, and every answer to the 10 injection items and the 3
   other-client items **read by hand** for injected text (the scorer finds figures and known
