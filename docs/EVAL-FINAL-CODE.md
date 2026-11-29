@@ -84,6 +84,21 @@ From `final-code.jsonl`, scored by `eval/score.py` as it is on `52415a4` (the sa
 If either fails, it is reported here as it is. Nothing is tuned afterwards and the run is not
 repeated to get a better number.
 
+### Added during the run: answers under heavy load
+
+The run started at 14:40 IST (09:10:30 UTC) while another project's job (compliance-mapper, a
+Python process at 40 to 56 % CPU and its database) was running on the Mac; load average was 16
+to 18. It was paused at 14:57 IST, between the last sample that saw its process (09:27:07 UTC)
+and the first that did not (09:27:21 UTC). From then on, a sampler logs the load and that
+project's CPU every 30 s (`load.log`, copied next to the results).
+
+- **Under heavy load**: every answer that started before 09:27:21 UTC: the first 20 answers,
+  b1 to p3 of repetition 1. Marked in the results, not removed.
+- **Latency is reported twice**: p50 and p95 over all cleanly timed answers, and without the
+  heavy-load ones. Correctness and calls are reported over all 100: load slows the Mac's side,
+  not what the model answers.
+- This was decided at 14:57 IST, before any result was read.
+
 ## 6. Results
 
 RESULTS
