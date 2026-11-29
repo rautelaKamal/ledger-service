@@ -30,6 +30,21 @@ from .verify import Citation
 log = logging.getLogger("ledger_agent")
 
 
+def configure_logging() -> None:
+    """Send this service's INFO lines to stderr, the pod log.
+
+    Uvicorn configures only its own loggers. Without this, "ledger_agent" inherits the
+    root logger's WARNING level and every log.info (the per-question timing line, "tracing:
+    on") is dropped: the 7g live check found exactly that. Idempotent.
+    """
+    if not any(getattr(h, "_ledger_agent", False) for h in log.handlers):
+        handler = logging.StreamHandler()
+        handler.setFormatter(logging.Formatter("%(levelname)s:     %(name)s: %(message)s"))
+        handler._ledger_agent = True  # type: ignore[attr-defined]
+        log.addHandler(handler)
+    log.setLevel(logging.INFO)
+
+
 class AskRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     question: str = Field(min_length=1, max_length=2000)
@@ -88,6 +103,7 @@ def create_app(
     embeddings: Embeddings | None = None,
     now_fn: Callable[[], datetime] | None = None,
 ) -> FastAPI:
+    configure_logging()
     app = FastAPI(title="ledger-agent", lifespan=lifespan)
     app.state.metrics = AgentMetrics()
     if settings is not None:
@@ -150,13 +166,38 @@ def create_app(
             )
         except UpstreamModelError as e:
             # Logged, not recorded: an upstream failure is not a question the client asked.
-            log.warning("upstream model failure for client %s: %s", ctx.client_id, e)
+            log.warning("upstream model failure for client %s (quota: %s): %s", ctx.client_id, e.quota, e)
+            if e.quota:
+                # Its own code, so the web app can say "over today's free limit" and show a
+                # labelled scripted answer instead of pretending the assistant is just busy.
+                metrics.not_answered("upstream_quota")
+                return JSONResponse(
+                    status_code=503,
+                    headers={"Retry-After": "60"},
+                    content={"error": {"code": "model_quota", "message": MODEL_BUSY_TEXT}},
+                )
             metrics.not_answered("upstream_failed")
             return JSONResponse(
                 status_code=503,
                 headers={"Retry-After": "30"},
                 content={"error": {"code": "model_unavailable", "message": MODEL_BUSY_TEXT}},
             )
+        # Where the time went, per question (step 7g). No question or answer text: only counts and seconds.
+        log.info(
+            "answered run=%s category=%s verified=%s attempts=%d chat_calls=%d embed_calls=%d tool_calls=%d "
+            "total_s=%.2f model_s=%.2f tool_s=%.2f steps=%s",
+            result.run_id,
+            result.category,
+            result.verified,
+            result.attempts,
+            result.chat_calls,
+            result.embed_calls,
+            len(result.tools),
+            result.latency_s,
+            result.model_s,
+            result.tool_s,
+            " ".join(f"{name}:{seconds:.2f}" for name, seconds in result.steps_s),
+        )
         metrics.answered(result, REFUSAL_TEXT, FALLBACK_TEXT, time.perf_counter() - started)
         return JSONResponse(
             status_code=200,
