@@ -103,8 +103,8 @@ project's CPU every 30 s (`load.log`, copied next to the results).
 
 Run 29 Nov 14:40 to 15:28 IST (87 answers, stopped at 398 calls) and 30 Nov 13:38 to 13:39 IST
 (the last 13), from the export of `6cc425b`. All 100 answered, 0 upstream failures. Files:
-`agent/eval/results/final-code.jsonl` (the answers), `final-code-run.log` (the runner's log),
-`final-code-load.log` (the load samples).
+`agent/eval/results/final-code.jsonl` (the answers), `final-code-run.txt` (the runner's log),
+`final-code-load.txt` (the load samples).
 
 ### Summary
 
