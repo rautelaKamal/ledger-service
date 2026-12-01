@@ -163,17 +163,22 @@ class Seed:
             self.conn.execute("UPDATE transactions SET status = 'posted' WHERE id = %s", (tx_id,))
         return tx_id
 
-    def pending_topup(self, account: uuid.UUID, paise: int, currency: str = "INR") -> uuid.UUID:
+    def pending_topup(
+        self, account: uuid.UUID, paise: int, currency: str = "INR", created_at: datetime | None = None
+    ) -> uuid.UUID:
+        """A pending top-up. created_at defaults to the real clock: pass one when a test asks about fixed dates."""
+        at = created_at or datetime.now(UTC)
         with self.conn.transaction():
             tx = self.conn.execute(
-                "INSERT INTO transactions (kind, note) VALUES ('topup', %s) RETURNING id",
-                (f"top-up of {paise} {currency}",),
+                "INSERT INTO transactions (kind, note, created_at) VALUES ('topup', %s, %s) RETURNING id",
+                (f"top-up of {paise} {currency}", at),
             ).fetchone()
             assert tx is not None
             self.conn.execute(
-                "INSERT INTO topups (transaction_id, account_id, currency, amount_paise, provider_payment_id)"
-                " VALUES (%s, %s, %s, %s, %s)",
-                (tx["id"], account, currency, paise, f"pay_{uuid.uuid4().hex}"),
+                "INSERT INTO topups"
+                " (transaction_id, account_id, currency, amount_paise, provider_payment_id, created_at)"
+                " VALUES (%s, %s, %s, %s, %s, %s)",
+                (tx["id"], account, currency, paise, f"pay_{uuid.uuid4().hex}", at),
             )
         return cast(uuid.UUID, tx["id"])
 

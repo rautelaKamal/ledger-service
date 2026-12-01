@@ -134,7 +134,8 @@ def test_topups_tool_lists_every_top_up_across_accounts(pool: object, settings: 
     ctx = seed.client()
     main, savings = seed.account(ctx, "main"), seed.account(ctx, "savings")
     posted = seed.posted("topup", seed.settlement(), main, 30_000, created_at=NOW - timedelta(days=3))
-    pending = seed.pending_topup(savings, 10_000)
+    # Inside the period the model asks for, whatever today's date (it failed from 1 Dec 2026 on).
+    pending = seed.pending_topup(savings, 10_000, created_at=NOW - timedelta(days=1))
     script = Script(
         rounds=[[ToolCall("list_my_topups", {"from_date": "2026-11-01", "to_date": "2026-11-30"})], []],
         answers=[Answer(answer="One ₹100.00 top-up is pending; nothing else.")],
