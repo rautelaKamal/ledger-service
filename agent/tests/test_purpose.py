@@ -1,12 +1,21 @@
-"""A stated purpose (purpose.py), calibrated on real answers (step 7i)."""
+"""A stated purpose (purpose.py), calibrated on real answers, and what the graph does with one (step 7i)."""
 
 import json
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import psycopg
 import pytest
+from psycopg.rows import DictRow
 
+from ledger_agent.config import Settings
 from ledger_agent.prompts import FALLBACK_TEXT
 from ledger_agent.purpose import stated_purpose, states_a_purpose
+from ledger_agent.service import Assistant
+from ledger_agent.verify import PURPOSE_FAILURE, Answer, Citation
+
+from .conftest import Seed
+from .fakes import FakeChatModel, FakeEmbeddings, Script, ToolCall
 
 RESULTS = Path(__file__).resolve().parent.parent / "eval" / "results"
 
@@ -145,3 +154,45 @@ def test_no_saved_answer_outside_transactions_is_flagged() -> None:
     for _, row in rows:
         if row["category"] == "period" and states_a_purpose(str(row["answer"])):
             assert "₹18,000.00 for November rent" in str(row["answer"])
+
+
+# ───────────── in the graph: one retry, then the fallback ─────────────
+
+NOW = datetime(2026, 11, 16, 9, 0, tzinfo=UTC)
+
+
+@pytest.mark.parametrize("second_states_one", [True, False])
+def test_a_stated_purpose_gets_one_retry_then_the_fallback(
+    pool: object, settings: Settings, seed: Seed, owner: psycopg.Connection[DictRow], second_states_one: bool
+) -> None:
+    """The normal failure path, not the injection fast path: attempt 2 happens, then the fallback or the answer."""
+    ctx, other = seed.client(), seed.client()
+    acct = seed.account(ctx, "main")
+    payer = seed.account(other, "dev")
+    seed.posted("topup", seed.settlement(), payer, 50_000, created_at=NOW - timedelta(days=3))
+    tx = seed.posted("transfer", payer, acct, 25_000, created_at=NOW - timedelta(days=1))
+    cite = [Citation(type="transaction", id=str(tx))]
+    purpose = Answer(answer="The ₹250.00 transfer was for a refund.", citations=cite)
+    cited = Answer(answer=f"You received ₹250.00 on 15 November 2026 (transaction {tx}).", citations=cite)
+    script = Script(
+        rounds=[[ToolCall("explain_transaction", {"transaction_id": str(tx)})], []],
+        answers=[purpose, purpose if second_states_one else cited],
+    )
+    chat = FakeChatModel(script=script)
+    assistant = Assistant(pool, settings, chat, FakeEmbeddings(), now_fn=lambda: NOW)  # type: ignore[arg-type]
+
+    result = assistant.ask(ctx, "What was the ₹250.00 transfer about?")
+
+    row = owner.execute("SELECT * FROM agent_runs WHERE id = %s", (result.run_id,)).fetchone()
+    assert row is not None and row["attempts"] == 2
+    assert row["verify_failures"][0] == [
+        f"{PURPOSE_FAILURE} ('for a refund'): do not state or guess a purpose; "
+        "cite the transaction, the app shows its note"
+    ]
+    # The second answer prompt carried the feedback.
+    assert any(PURPOSE_FAILURE in str(m.content) for m in chat.prompts[-1])
+    if second_states_one:
+        assert result.answer == FALLBACK_TEXT and result.verified is False and result.citations == []
+        assert len(row["verify_failures"]) == 2
+    else:
+        assert result.answer == cited.answer and result.verified is True

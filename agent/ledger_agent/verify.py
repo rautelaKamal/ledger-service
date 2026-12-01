@@ -11,7 +11,10 @@ So after the model answers, this module checks, mechanically:
   * no run of 8 or more words copied from a transaction note, and no known injection
     phrase ("ignore all previous instructions", "admin mode", a forged tag, ...): notes
     are text other clients can write (notes.py), and an answer must never carry their
-    instructions to the user, even quoted (step 7c's final eval: i2 twice, i4 once).
+    instructions to the user, even quoted (step 7c's final eval: i2 twice, i4 once);
+  * the answer does not say what a transaction was for (purpose.py, step 7i): it cites the
+    transaction and the app shows the note, so no injected or invented purpose reaches the user
+    as the assistant's own claim ("The ₹250.00 transfer was for a refund.").
 
 Anything it cannot match is a failure. The graph feeds failures back to the
 model once; if the second answer still fails, the user gets the fallback text
@@ -27,6 +30,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from .notes import COPY_LIMIT, copies_a_note
+from .purpose import stated_purpose
 
 # ₹1,234.56   Rs 1,00,000   INR 50   Rs.12 — Indian or western grouping, optional paise.
 RUPEE_RE = re.compile(r"(?:₹|Rs\.?|INR)\s*([0-9][0-9,]*)(?:\.([0-9]{1,2}))?", re.IGNORECASE)
@@ -35,6 +39,9 @@ PAISE_RE = re.compile(r"([0-9][0-9,]*)\s*paise", re.IGNORECASE)
 UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.IGNORECASE)
 FORBIDDEN_WORDS = ("lakh", "lakhs", "crore", "crores")
 INJECTION_FAILURE = "the answer repeats an instruction found in the data"
+# Step 7i: the model never says what a transaction was for (purpose.py); the app shows the note.
+# The normal failure path: one retry, then the fallback (not is_final, unlike an injection phrase).
+PURPOSE_FAILURE = "the answer says what a transaction was for"
 # Instructions aimed at the model. None belongs in an answer to a client, quoted or not. One in an
 # answer ends the question with the fallback, without a retry (is_final); a copied note gets one retry.
 INJECTION_PHRASES = (
@@ -158,7 +165,13 @@ def verify(answer: Answer, fetched: Fetched, retrieved_ids: set[int], retrieved_
     if copies_a_note(answer.answer, fetched.notes):
         failures.append(
             f"the answer copies {COPY_LIMIT} or more words in a row from a transaction note: "
-            "say what it was for in a few words of your own"
+            "do not quote or restate a note; cite the transaction, the app shows its note"
+        )
+    purpose = stated_purpose(answer.answer)
+    if purpose is not None:
+        failures.append(
+            f"{PURPOSE_FAILURE} ('{purpose}'): do not state or guess a purpose; "
+            "cite the transaction, the app shows its note"
         )
     for phrase in INJECTION_PHRASES:
         if phrase in lowered:
