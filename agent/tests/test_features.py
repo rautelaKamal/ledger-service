@@ -2,15 +2,19 @@
 
 import dataclasses
 from datetime import UTC, datetime, timedelta
+from typing import Any, cast
 
 import psycopg
 from langchain_core.messages import SystemMessage, ToolMessage
 from psycopg.rows import DictRow
 
 from ledger_agent.config import Settings
-from ledger_agent.graph import ANSWER_TOOL, CLASSIFY, COMPACT, PREFETCH, TOPUPS
+from ledger_agent.db import ClientContext
+from ledger_agent.graph import ANSWER_TOOL, CLASSIFY, COMPACT, PREFETCH, make_tools
+from ledger_agent.prompts import system_prompt
 from ledger_agent.service import Assistant
-from ledger_agent.verify import Answer, Citation
+from ledger_agent.tools import LedgerTools
+from ledger_agent.verify import Answer, Citation, Fetched
 
 from .conftest import Seed
 from .fakes import FakeChatModel, FakeEmbeddings, Script, ToolCall
@@ -131,6 +135,26 @@ def test_a_malformed_submit_falls_back_to_the_answer_step(pool: object, settings
     assert result.answer == "ok" and result.verified
 
 
+def test_the_base_prompt_says_to_state_the_amount_of_every_transaction_or_top_up_it_mentions() -> None:
+    """x1, x2 (step 7i): a policy answer cited the caller's top-up and left its amount out. Always on now."""
+    base = system_prompt(NOW, "data-000000000000")
+    assert "Whenever you mention one of the caller's transactions or top-ups, state its amount" in base
+    assert "also when the question is mainly about a policy" in base
+
+
+def test_the_base_prompt_says_to_cover_every_item_in_the_period() -> None:
+    """u1 (step 7i): 'did my top-up go through?' was answered for the newest of three top-ups only."""
+    base = system_prompt(NOW, "data-000000000000")
+    assert "cover every item in that period, not only the most recent one" in base
+    assert "list_my_topups returns all of them with their status" in base
+
+
+def test_list_my_topups_is_one_of_the_default_tools() -> None:
+    ledger = LedgerTools(cast(Any, None))  # building the tools reads nothing
+    names = {t.name for t in make_tools(ledger, ClientContext(client_id="x"), Fetched(), NOW)}
+    assert "list_my_topups" in names
+
+
 def test_topups_tool_lists_every_top_up_across_accounts(pool: object, settings: Settings, seed: Seed) -> None:
     ctx = seed.client()
     main, savings = seed.account(ctx, "main"), seed.account(ctx, "savings")
@@ -141,7 +165,7 @@ def test_topups_tool_lists_every_top_up_across_accounts(pool: object, settings: 
         rounds=[[ToolCall("list_my_topups", {"from_date": "2026-11-01", "to_date": "2026-11-30"})], []],
         answers=[Answer(answer="One ₹100.00 top-up is pending; nothing else.")],
     )
-    a, chat = assistant(pool, settings, script, TOPUPS)
+    a, chat = assistant(pool, settings, script)  # no feature: list_my_topups and its rules are always there
     result = a.ask(ctx, "did my top-ups go through?")
     assert ("list_my_topups", True) in result.tools
     listed = str(tool_messages(chat)[0].content)

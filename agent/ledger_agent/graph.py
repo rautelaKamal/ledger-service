@@ -67,7 +67,9 @@ Category = Literal["account", "policy", "both", "out_of_scope"]
 PREFETCH = "prefetch"  # the client's accounts (and totals per currency) fetched by code, not by a model round
 ANSWER_TOOL = "answer_tool"  # the model submits its answer as a tool call: no 'done with tools' round, no answer call
 COMPACT = "compact"  # tool output without indentation or empty fields, at most 20 transactions
-TOPUPS = "topups"  # list_my_topups across all accounts, 'cover every item in the period', state every amount
+# Accepted and does nothing since step 7i: list_my_topups, 'cover every item in the period' and 'state every
+# amount' are always on (u1, x1, x2). Kept so old AGENT_FEATURES values and eval labels still parse.
+TOPUPS = "topups"
 CLASSIFY = "classify"  # two hints for the classifier: transfers naming the other party; 'can I ...?' is both
 FEATURES = (PREFETCH, ANSWER_TOOL, COMPACT, TOPUPS, CLASSIFY)
 MAX_TOOL_CALLS = 4
@@ -220,7 +222,6 @@ def make_tools(
     fetched: Fetched,
     now: datetime,
     compact: bool = False,
-    topups: bool = False,
     include_notes: bool = False,
     asked_period: NamedPeriod | None = None,
 ) -> list[BaseTool]:
@@ -320,19 +321,16 @@ def make_tools(
             ),
             args_schema=TransactionArgs,
         ),
+        StructuredTool.from_function(
+            func=list_my_topups,
+            name="list_my_topups",
+            description=(
+                "Every top-up onto any of the caller's accounts in a period (IST calendar dates), newest first, "
+                "with its status: posted (credited), pending (waiting for the provider) or failed (never credited)."
+            ),
+            args_schema=TopupPeriodArgs,
+        ),
     ]
-    if topups:
-        tools.append(
-            StructuredTool.from_function(
-                func=list_my_topups,
-                name="list_my_topups",
-                description=(
-                    "Every top-up onto any of the caller's accounts in a period (IST calendar dates), newest first, "
-                    "with its status: posted (credited), pending (waiting for the provider) or failed (never credited)."
-                ),
-                args_schema=TopupPeriodArgs,
-            )
-        )
     return tools
 
 
@@ -449,7 +447,6 @@ def build_graph(deps: Deps, run: RunContext) -> Any:
             run.fetched,
             deps.now,
             compact=compact,
-            topups=TOPUPS in features,
             include_notes=asks_about_notes(state["question"]),
             asked_period=period_named_in(state["question"]),
         )
