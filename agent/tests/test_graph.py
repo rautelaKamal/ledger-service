@@ -72,9 +72,40 @@ def test_policy_question_retrieves_and_calls_no_tools(
     # The script cites whatever was retrieved: look it up after the fact.
     result = assistant.ask(ctx, "how long do failed top-up refunds take?")
     row = run_row(owner, result.run_id)
-    assert row["category"] == "policy" and row["tools_called"] == []
+    # No model tool round: the only ledger read is the caller's accounts, by code (step 7i, x4).
+    assert row["category"] == "policy" and row["tools_called"] == [
+        {"name": "list_my_accounts", "args": {"prefetched": True}, "ok": True}
+    ]
+    assert result.chat_calls == 2  # classify, answer
     assert len(row["retrieved_chunk_ids"]) == 3
     assert result.verified
+
+
+def test_a_policy_question_also_gets_the_callers_accounts_so_the_answer_can_use_the_balance(
+    pool: object, settings: Settings, seed: Seed, owner: psycopg.Connection[DictRow], ingested: None
+) -> None:
+    """x4 (step 7i): 'Can I close my account today?' is a policy question whose answer depends on the balance."""
+    ctx = seed.client()
+    acct = seed.account(ctx, "main")
+    seed.posted("topup", seed.settlement(), acct, 1_234_500)
+    closure = owner.execute(
+        "SELECT id FROM policy_chunks WHERE source_file = 'account-closure.md' AND content LIKE %s",
+        ("%balance is exactly ₹0.00%",),
+    ).fetchone()
+    assert closure is not None
+    answer = Answer(
+        answer="No: your balance is ₹12,345.00, and an account can be closed only when its balance is exactly ₹0.00.",
+        citations=[Citation(type="policy", id=str(closure["id"]))],
+    )
+    assistant, chat = make_assistant(pool, settings, Script(category="policy", answers=[answer]))
+
+    result = assistant.ask(ctx, "Can I close my account today?")
+
+    assert result.verified and result.answer == answer.answer
+    answer_prompt = str(chat.prompts[-1][1].content)
+    assert 'name="list_my_accounts"' in answer_prompt and '"balance_paise": 1234500' in answer_prompt
+    assert '"total_balance_inr": "₹12,345.00"' in answer_prompt
+    assert result.chat_calls == 2 and result.tools == (("list_my_accounts", True),)
 
 
 def test_both_fetches_and_retrieves(

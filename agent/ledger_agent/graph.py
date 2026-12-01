@@ -177,7 +177,7 @@ class State(TypedDict, total=False):
     question: str
     category: Category
     transcript: list[BaseMessage]
-    context: list[str]  # data blocks the server added itself (prefetched accounts)
+    context: list[str]  # data blocks the server added itself (prefetched accounts; always for a policy question)
     retrieved: list[RetrievedChunk]
     draft: Answer | None
     failures: list[list[str]]
@@ -515,7 +515,12 @@ def build_graph(deps: Deps, run: RunContext) -> Any:
             return search(conn, vector)
 
     def retrieve(state: State) -> State:
-        return {"retrieved": policy_search(embed_question(state["question"]))}
+        out: State = {"retrieved": policy_search(embed_question(state["question"]))}
+        if state["category"] == "policy":
+            # A policy answer often turns on the caller's own balance ("can I close my account today?", x4 in
+            # step 7i), and a policy question gets no tool round: code adds the accounts, one read, no model call.
+            out["context"] = [_prefetch_accounts(deps, run, compact)]
+        return out
 
     def answer(state: State) -> State:
         parts: list[str] = [ANSWER_INSTRUCTIONS]
