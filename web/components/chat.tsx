@@ -98,9 +98,11 @@ function Answer({ turn, answer }: { turn: Turn; answer: AssistantAnswer }) {
                 </p>
               ))}
               {c.quote !== undefined ? (
-                <figure className="mt-1">
-                  <figcaption className="text-sm text-ink-soft">Note, as it was typed</figcaption>
-                  <blockquote className="border-l-2 border-rule pl-2 text-sm whitespace-pre-wrap break-words text-ink">{c.quote}</blockquote>
+                // Someone's note, never the assistant's words: attributed, in quotation marks, set apart,
+                // and only ever a text node (whoever sent the money wrote it; it may be anyone's).
+                <figure className="mt-1.5 rounded-sm bg-muted px-2 py-1.5" data-note-from={c.quote.from}>
+                  <figcaption className="text-sm text-ink-soft">Note from {c.quote.from}:</figcaption>
+                  <blockquote className="mt-0.5 border-l-2 border-input pl-2 text-sm italic whitespace-pre-wrap break-words text-ink">{`'${c.quote.text}'`}</blockquote>
                 </figure>
               ) : null}
             </div>
