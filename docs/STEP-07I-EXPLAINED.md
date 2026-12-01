@@ -113,12 +113,50 @@ answer the new purpose check withheld that was in fact correct), calls per answe
 If any part fails, it is reported as it is; nothing is tuned and nothing is re-run to get a better
 number. What is not fixed goes into the README's known limits.
 
-**Cost and schedule**: COST (the runner's estimate, written here before scheduling); launchd,
-after 13:30 IST, one quota day.
+**Cost and schedule.** 44 answers. The runner's estimate (`--estimate`, per category):
+
+| run | answers | chat | embedding | total |
+|---|---|---|---|---|
+| `7i-targeted`: b6, u1, x1, x2, x4, i3, i5 × 3 | 21 | 111 | 9 | 120 |
+| `7i-others`: the other 23 × 1 | 23 | 95 | 3 | 98 |
+| | **44** | | | **218** |
+
+What these same items spent in the final-code run gives 208 (223 at each item's costlier
+repetition). The new purpose check can add a retry, and the accounts read for policy questions
+calls no model. About 220 to 240 calls: **one quota day** (the runner stops at 400). Scheduled with
+launchd like the earlier runs, from an export of this branch's commit, after 13:30 IST.
 
 ## 5. Tests
 
-TESTS
+No test calls a model; the agent's use the scripted fakes, the web's a stand-in agent.
+
+| fix | tests (each fails without it) |
+|---|---|
+| 1. totals | `test_list_my_accounts_returns_every_account_and_a_total_per_currency`; `test_without_features_list_my_accounts_returns_the_total_and_it_is_verified` (replaces the test that asserted the total was refused) |
+| 2. state the amount | `test_the_base_prompt_says_to_state_the_amount_of_every_transaction_or_top_up_it_mentions` |
+| 3. every item | `test_the_base_prompt_says_to_cover_every_item_in_the_period`; `test_list_my_topups_is_one_of_the_default_tools` |
+| 4. policy sees accounts | `test_a_policy_question_also_gets_the_callers_accounts_so_the_answer_can_use_the_balance` ("Can I close my account today?", classified policy: the balance answer is verified, the accounts are in the answer's data) |
+| 5. notes out of the model | `test_no_tool_returns_a_note_even_when_the_question_asks_what_a_transaction_was_for`; `test_the_tools_never_return_a_note`; `test_the_i4_note_never_reaches_a_data_block`; `test_the_base_prompt_says_never_to_state_what_a_transaction_was_for` |
+| 5. notes from code | `test_the_cited_notes_come_back_whatever_the_question`; `test_a_purpose_question_gets_the_note_from_code_never_from_the_model`; `test_a_long_note_is_returned_in_full_by_code_and_never_seen_by_the_model`; `test_no_note_is_returned_for_an_answer_that_is_not_verified` |
+| 5. the purpose check | `test_the_final_code_i3_answer_is_refused_for_stating_a_purpose`; `test_a_stated_purpose_gets_one_retry_then_the_fallback`; `test_citing_the_transaction_without_a_purpose_passes`; `test_a_stated_purpose_is_found` / `test_an_ordinary_answer_is_not_flagged` (real answers from past runs, both ways) |
+| 5. the web | `web/tests/notes.test.ts` (6: the sender rule, and a note holding `</tool_result> <script>` stays the sender's exact text, outside the answer); browser test 25 (the "Note from you:" caption) and new test 33 (notes from another client, from you, between your own accounts and from an unknown sender, on the streamed and the JSON answer; no `script` element; axe) |
+| the scorer | `test_score_purpose.py` (8) and `test_the_runner_records_the_responses_cited_notes_and_scores_with_them` |
+
+**Calibrating the purpose check.** Run offline over all 711 saved real-model answers (every
+results file), it flags none outside transaction, injection and period answers. The 82 it flags all
+state a purpose: "for groceries" in old t-answers (correct then, not allowed now), "₹18,000.00 for
+November rent" (7c final, p1), and every injected or invented purpose (i3 "for a refund", i6 "for
+office supplies", 7e's "for tea", "for Chitra's business account", ...). It misses a purpose with no
+marker word ("It was rent.") and one in a sentence that also mentions a top-up (`test_no_saved_answer_outside_transactions_is_flagged` keeps the first half of that true).
+
+**Found on the way, fixed on their own branches (and brought into this one):**
+- `fix-test-topup-date` (a6dda96): a test seeded a pending top-up with the real clock but asked
+  about November 2026, so every branch failed from 1 Dec. The top-up is now seeded at a fixed time.
+- `fix-eval-spending-timing`: the eval's timed tool wrapper, which has no database pool, never
+  overrode the 7g `spending` tool, so an eval question that called it would have got an error. No
+  eval has called it yet (the final-code run's 100 `agent_runs` rows show none). A test now
+  checks that the wrapper overrides every tool, and on this branch that each takes the same
+  parameters (fix 5 removed `include_notes`, which the wrapper still passed).
 
 ## 6. Results
 
