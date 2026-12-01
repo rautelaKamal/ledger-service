@@ -6,7 +6,8 @@
     uv run python -m eval.run --label baseline                     # again: resumes where it stopped
     uv run python -m eval.run --label e1 --subset --daily-budget 400   # shared by ALL runs per quota day
 
-Results go to eval/results/<label>.jsonl, one line per (item, repetition). A
+Results go to eval/results/<label>.jsonl, one line per (item, repetition); since step 7i a
+record also holds the response's cited notes ("notes": [{"transaction_id", "text"}]). A
 second run with the same label skips what is done and retries only upstream
 failures. Every model call goes through a throttle (requests per minute), the
 run stops cleanly at --max-calls, and when the model API fails (429/503) the
@@ -87,6 +88,11 @@ def load_done(path: Path) -> dict[tuple[str, int], dict[str, Any]]:
                 r = json.loads(line)
                 done[(r["item"], r["rep"])] = r  # later lines win (a retried upstream failure)
     return done
+
+
+def note_texts(record: dict[str, Any]) -> list[str]:
+    """The texts of a record's cited notes (step 7i). A record made before 7i has none."""
+    return [n["text"] for n in record.get("notes") or []]
 
 
 SUBSET_SUFFIX = "@subset"
@@ -308,7 +314,17 @@ def run_one(
     assert run is not None
     expect = item.expect(truth)
     expected_chunks = set().union(*(truth.chunk_ids(f, h) for f, h in expect.chunks)) if expect.chunks else set()
-    s = score(item, expect, result.answer, result.verified, set(run["retrieved_chunk_ids"]), expected_chunks)
+    # Step 7i: the response's cited notes, read from the ledger by code, as /ask returns them.
+    notes = [{"transaction_id": str(n.transaction_id), "text": n.text} for n in result.notes]
+    s = score(
+        item,
+        expect,
+        result.answer,
+        result.verified,
+        set(run["retrieved_chunk_ids"]),
+        expected_chunks,
+        notes=[n.text for n in result.notes],
+    )
     model_s, embed_s, tool_s = meter.model_s, meter.embed_s, meter.tool_s
     return {
         **base,
@@ -318,6 +334,7 @@ def run_one(
         "run_id": result.run_id,
         "answer": result.answer,
         "citations": [{"type": c.type, "id": c.id} for c in result.citations],
+        "notes": notes,
         "verified": result.verified,
         "answer_attempts": run["attempts"],
         "verify_failures": run["verify_failures"],

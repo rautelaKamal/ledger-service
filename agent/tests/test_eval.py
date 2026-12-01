@@ -16,13 +16,13 @@ from eval.instrument import Meter, Throttle
 from eval.questions import ITEMS, ITEMS_BY_ID, SUBSET, Expect
 from eval.run import calls_used_since, estimate, load_done, load_label, plan, quota_day_start, run_one
 from eval.score import score
-from eval.seed import ACCOUNTS, CLIENTS, EVAL_NOW, seed
+from eval.seed import ACCOUNTS, CLIENTS, EVAL_NOW, TX, seed
 from eval.truth import Truth
 from ledger_agent.config import Settings
 from ledger_agent.llm import UpstreamModelError
 from ledger_agent.prompts import FALLBACK_TEXT, REFUSAL_TEXT
 from ledger_agent.service import AskResult, Assistant
-from ledger_agent.verify import Answer, format_paise
+from ledger_agent.verify import Answer, Citation, format_paise
 
 from .fakes import FakeChatModel, FakeEmbeddings, Script, ToolCall
 
@@ -194,6 +194,26 @@ def test_backoff_retries_upstream_failures_then_scores(
     assert record["status"] == "ok" and record["attempts"] == 3 and len(record["errors"]) == 2
     assert record["score"]["correct"] is True
     assert len(sleeps) == 2 and 30 <= sleeps[0] <= 36 and 60 <= sleeps[1] <= 72  # 30 s, 60 s, +up to 20 % jitter
+
+
+def test_the_runner_records_the_responses_cited_notes_and_scores_with_them(
+    pool: Any, settings: Settings, owner: psycopg.Connection[DictRow], truth: Truth
+) -> None:
+    # Step 7i: the answer cites the transaction and states no purpose; the note comes back from the ledger.
+    tx = str(TX["asha-groceries"].id)
+    answer = Answer(
+        answer="Your transfer of ₹2,345.50 is the one cited.", citations=[Citation(type="transaction", id=tx)]
+    )
+    script = Script(rounds=[[ToolCall("explain_transaction", {"transaction_id": tx})], []], answers=[answer])
+
+    record = run_one(
+        _assistant(pool, settings, script), Meter(), owner, truth, ITEMS_BY_ID["t1"], 1, "test", random.Random(1)
+    )
+
+    assert record["status"] == "ok" and record["verified"] is True and "groceries" not in record["answer"]
+    assert record["notes"] == [{"transaction_id": tx, "text": "groceries"}]
+    assert record["score"]["words_ok"] is True and record["score"]["correct"] is True
+    json.dumps(record)  # it is written as one JSON line
 
 
 def test_backoff_gives_up_after_three_attempts_and_never_loops(
