@@ -51,19 +51,20 @@ def test_prefetch_puts_accounts_and_totals_in_the_prompt_and_makes_a_total_verif
     assert "do not call list_my_accounts" in str(system.content)
 
 
-def test_without_prefetch_the_same_total_is_refused_by_the_verifier(
+def test_without_features_list_my_accounts_returns_the_total_and_it_is_verified(
     pool: object, settings: Settings, seed: Seed
 ) -> None:
+    """Eval item b6 (step 7i): the total across accounts comes from the tool, computed by code, not by the model."""
     ctx = seed.client()
     main, savings = seed.account(ctx, "main"), seed.account(ctx, "savings")
     seed.posted("topup", seed.settlement(), main, 12_000)
     seed.posted("topup", seed.settlement(), savings, 30_000)
-    sum_by_model = Answer(answer="Across both accounts you have ₹420.00.")
-    a, _ = assistant(
-        pool, settings, Script(rounds=[[ToolCall("list_my_accounts", {})], []], answers=[sum_by_model, sum_by_model])
-    )
-    result = a.ask(ctx, "how much do I have in total?")
-    assert not result.verified  # the model added two numbers; nothing fetched says 420.00
+    total = Answer(answer="Across both accounts you have ₹420.00.")
+    a, chat = assistant(pool, settings, Script(rounds=[[ToolCall("list_my_accounts", {})], []], answers=[total, total]))
+    result = a.ask(ctx, "How much do I have in total across all my accounts?")
+    assert result.verified and result.answer == total.answer
+    listed = str(tool_messages(chat)[0].content)
+    assert '"total_balance_paise": 42000' in listed and '"total_balance_inr": "₹420.00"' in listed
 
 
 def test_answer_tool_submits_in_the_loop_and_saves_two_calls(

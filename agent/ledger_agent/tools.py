@@ -44,6 +44,35 @@ class AccountInfo(BaseModel):
     balance_paise: int
 
 
+class CurrencyTotal(BaseModel):
+    """The balances of all the client's accounts in one currency, added up by code."""
+
+    model_config = ConfigDict(frozen=True)
+
+    currency: str
+    total_balance_paise: int
+
+
+class AccountsOverview(BaseModel):
+    """list_my_accounts: every account, and per currency the total a model must never add up itself (step 7i)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    accounts: list[AccountInfo]
+    totals: list[CurrencyTotal]
+
+
+def accounts_overview(accounts: list[AccountInfo]) -> AccountsOverview:
+    """The accounts with their total per currency (sorted by currency): the one place that total is computed."""
+    totals: dict[str, int] = {}
+    for a in accounts:
+        totals[a.currency] = totals.get(a.currency, 0) + a.balance_paise
+    return AccountsOverview(
+        accounts=accounts,
+        totals=[CurrencyTotal(currency=c, total_balance_paise=t) for c, t in sorted(totals.items())],
+    )
+
+
 class Balance(BaseModel):
     model_config = ConfigDict(frozen=True)
 

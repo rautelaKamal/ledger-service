@@ -46,7 +46,8 @@ Today is {describe_today(now)}. Resolve every relative date ("Tuesday", "last we
 timezone, and pass dates to tools as YYYY-MM-DD. Weeks run Monday to Sunday.
 
 Rules:
-1. Tools do the arithmetic. Never add, subtract or convert amounts yourself. To explain a change in balance, \
+1. Tools do the arithmetic. Never add, subtract or convert amounts yourself. For how much the caller has in total \
+across their accounts, list_my_accounts returns the total per currency in "totals". To explain a change in balance, \
 call list_transactions for the period: it returns opening and closing balances, totals in and out, and the net change. \
 For how much the caller spent in a period (yesterday, this week, last week, the last 7 days, or given dates), call \
 spending: it decides the dates, adds up every account, and returns period_text. State that range with the total, \

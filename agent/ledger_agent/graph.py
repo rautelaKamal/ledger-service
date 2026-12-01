@@ -58,7 +58,7 @@ from .prompts import (
     wrap_tool_result,
 )
 from .rag import RetrievedChunk, query_text, search
-from .tools import DEFAULT_LIMIT, LedgerTools, NotFoundError, Spending
+from .tools import DEFAULT_LIMIT, LedgerTools, NotFoundError, Spending, accounts_overview
 from .verify import Answer, Citation, Fetched, ToolCallRecord, is_final, verify, with_rupees
 
 Category = Literal["account", "policy", "both", "out_of_scope"]
@@ -209,6 +209,11 @@ def spending_report(ledger: LedgerTools, ctx: ClientContext, period: NamedPeriod
     )
 
 
+def tool_json(data: Any, compact: bool) -> str:
+    """A tool's output as the model sees it: every *_paise amount also as code-written rupees (*_inr) to copy."""
+    return json.dumps(with_rupees(data), indent=None if compact else 1, ensure_ascii=False)
+
+
 def make_tools(
     ledger: LedgerTools,
     ctx: ClientContext,
@@ -225,21 +230,16 @@ def make_tools(
     schema the model sees, and cannot be supplied by a tool call.
     """
 
-    indent = None if compact else 1
-
     def as_json(data: Any) -> str:
-        # Every *_paise amount also as code-written rupees (*_inr), for the model to copy.
-        return json.dumps(with_rupees(data), indent=indent, ensure_ascii=False)
+        return tool_json(data, compact)
 
     def dump(payload: BaseModel) -> str:
         fetched.absorb(payload)
         return as_json(payload.model_dump(mode="json", exclude_none=compact))
 
     def list_my_accounts() -> str:
-        accounts = ledger.list_accounts(ctx)
-        for a in accounts:
-            fetched.absorb(a)
-        return as_json([a.model_dump(mode="json") for a in accounts])
+        # The total per currency comes with the accounts: adding balances up is code's job (b6, step 7i).
+        return dump(accounts_overview(ledger.list_accounts(ctx)))
 
     def spending(period: str, from_date: str | None = None, to_date: str | None = None) -> str:
         # The question's own words decide the period when they name one: the model cannot pick another.
@@ -281,7 +281,10 @@ def make_tools(
         StructuredTool.from_function(
             func=list_my_accounts,
             name="list_my_accounts",
-            description="The caller's own accounts with their current balances. Call this first to get account ids.",
+            description=(
+                "The caller's own accounts with their current balances, and the total balance per currency across "
+                "all of them. Call this first to get account ids."
+            ),
             args_schema=NoArgs,
         ),
         StructuredTool.from_function(
@@ -418,17 +421,10 @@ def _submit_answer_tool() -> BaseTool:
 
 def _prefetch_accounts(deps: Deps, run: RunContext, compact: bool) -> str:
     """The client's accounts and, per currency, the total: fetched by code, so no model round is spent on it."""
-    accounts = deps.ledger.list_accounts(deps.ctx)
-    totals: dict[str, int] = {}
-    for a in accounts:
-        totals[a.currency] = totals.get(a.currency, 0) + a.balance_paise
-    payload = {
-        "accounts": [json.loads(a.model_dump_json()) for a in accounts],
-        "totals": [{"currency": c, "total_balance_paise": t} for c, t in sorted(totals.items())],
-    }
-    run.fetched.absorb(payload)
+    overview = accounts_overview(deps.ledger.list_accounts(deps.ctx))  # what the list_my_accounts tool returns
+    run.fetched.absorb(overview)
     run.fetched.calls.append(ToolCallRecord(name="list_my_accounts", args={"prefetched": True}, ok=True))
-    return wrap_tool_result(run.boundary, "list_my_accounts", json.dumps(payload, indent=None if compact else 1))
+    return wrap_tool_result(run.boundary, "list_my_accounts", tool_json(overview.model_dump(mode="json"), compact))
 
 
 def build_graph(deps: Deps, run: RunContext) -> Any:
