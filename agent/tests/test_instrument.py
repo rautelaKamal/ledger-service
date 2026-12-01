@@ -45,3 +45,11 @@ def test_the_timed_spending_tool_passes_every_argument_through() -> None:
     assert result == "the report"
     assert received == [args]
     assert meter.tool_s >= 0.0
+
+
+def test_every_timed_tool_takes_the_same_parameters_as_the_tool_it_wraps() -> None:
+    # Step 7i removed include_notes from the tools; a wrapper still passing it would fail at its first call.
+    for name in sorted(_public_methods(LedgerTools)):
+        wrapped = list(inspect.signature(getattr(LedgerTools, name)).parameters)
+        timed = list(inspect.signature(getattr(TimedLedgerTools, name)).parameters)
+        assert timed == wrapped, f"{name}: {timed} != {wrapped}"
