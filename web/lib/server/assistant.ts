@@ -3,7 +3,7 @@ import { dayLabel } from '@/lib/dates';
 import { formatPaise, sumPaise } from '@/lib/money';
 import { PERSONAS, type Persona } from '@/lib/personas';
 import type { Account, PassbookRow } from '@/lib/types';
-import { fromAgentBody, type AgentBody } from '@/lib/agent-answer';
+import { fromAgentBody, noteSender, type AgentBody } from '@/lib/agent-answer';
 import { lastSevenDays } from '@/lib/spending';
 import { FALLBACK_NOTICE, type FallbackReason } from '@/lib/assistant-labels';
 import { isResultEvent, isStepEvent, NDJSON, readNdjson, type StepEvent } from '@/lib/ndjson';
@@ -18,8 +18,12 @@ export interface Citation {
   kind: 'account' | 'transaction' | 'policy';
   title: string;
   lines: string[];
-  /** A cited transaction's note, from the ledger: shown in full as quoted user text, never as markup. */
-  quote?: string;
+  /**
+   * A cited transaction's note, from the ledger: shown in full as quoted text, never as markup, and
+   * attributed to whoever wrote it (`from`: "you", the other side's name, or "the sender"), worked
+   * out from the person's own passbook, never by the model.
+   */
+  quote?: { from: string; text: string };
 }
 
 export interface AssistantAnswer {
@@ -227,7 +231,44 @@ async function viaAgent(persona: Persona, question: string, onStep?: OnStep): Pr
     body = (await res.json().catch(() => null)) as Partial<AgentBody> | null;
   }
   if (status !== 200 || !body?.answer) throw new UpstreamError(status, body, 'assistant');
-  return fromAgentBody({ ...body, answer: body.answer });
+  const ids = (body.notes ?? []).map((n) => n.transaction_id);
+  return fromAgentBody({ ...body, answer: body.answer }, ids.length ? await noteSenders(persona, ids) : undefined);
+}
+
+/** How far back to look for a cited transaction: pages of 100 per account. */
+const SENDER_PAGES = 5;
+
+/**
+ * Who wrote each note, by transaction id, from the person's own passbook (what they can already
+ * see on the home page): the ledger API's direction and counterparty, never the model's words.
+ * Only asked when there are notes. Anything not found, or a ledger that does not answer, leaves
+ * the note attributed to "the sender": the answer is not lost over an attribution.
+ */
+async function noteSenders(persona: Persona, transactionIds: string[]): Promise<Map<string, string>> {
+  const wanted = new Set(transactionIds.map((id) => id.toLowerCase()));
+  const senders = new Map<string, string>();
+  try {
+    const clientId = clientIdOf(persona);
+    const accounts = await getAccounts(clientId);
+    await Promise.all(
+      accounts.map(async (account) => {
+        let cursor: string | undefined;
+        for (let page = 0; page < SENDER_PAGES && [...wanted].some((id) => !senders.has(id)); page++) {
+          const { transactions, nextCursor } = await getPassbook(clientId, account.id, cursor, 100);
+          for (const row of transactions) {
+            const id = row.id.toLowerCase();
+            // A move between your own accounts is on both passbooks; either side says "you".
+            if (wanted.has(id) && !senders.has(id)) senders.set(id, noteSender(row));
+          }
+          if (!nextCursor) break;
+          cursor = nextCursor;
+        }
+      }),
+    );
+  } catch {
+    // Attribution falls back to "the sender" for whatever was not found.
+  }
+  return senders;
 }
 
 /** What /api/ask sends back: an answer, or a clear reason why the question was not sent. */
