@@ -6,7 +6,7 @@ These wrap the real objects; the assistant does not know it is being measured.
 import time
 from collections import deque
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 from uuid import UUID
 
@@ -15,7 +15,15 @@ from langchain_core.embeddings import Embeddings
 from langchain_core.outputs import LLMResult
 
 from ledger_agent.db import ClientContext
-from ledger_agent.tools import AccountInfo, Balance, LedgerTools, TopupItem, TransactionDetail, TransactionsReport
+from ledger_agent.tools import (
+    AccountInfo,
+    Balance,
+    LedgerTools,
+    Spending,
+    TopupItem,
+    TransactionDetail,
+    TransactionsReport,
+)
 
 
 class Throttle:
@@ -136,6 +144,13 @@ class TimedLedgerTools(LedgerTools):
     ) -> TransactionsReport:
         return self._timed(  # type: ignore[no-any-return]
             self._inner.list_transactions, ctx, account_id, from_, to, limit, include_notes
+        )
+
+    def spending(
+        self, ctx: ClientContext, period: str, start: date, end: date, text: str, from_: datetime, to: datetime
+    ) -> Spending:
+        return self._timed(  # type: ignore[no-any-return]
+            self._inner.spending, ctx, period, start, end, text, from_, to
         )
 
     def notes_of(self, ctx: ClientContext, transaction_ids: list[UUID]) -> dict[UUID, str]:
