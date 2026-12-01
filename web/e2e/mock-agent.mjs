@@ -9,13 +9,17 @@
 //                     answer, check), then {"type": "result", status, body}. With holdMs,
 //                     the fetch step stays open that long, so a test can watch it.
 //   GET  /calls       every question that reached it, so a test can prove "no model call"
-//   POST /mode        {"mode": "answer" | "quota" | "unverified", "holdMs"?: number}
-//   POST /reset       forget the calls, back to "answer" and no hold
+//   POST /mode        {"mode": "answer" | "quota" | "unverified", "holdMs"?: number,
+//                     "cite"?: {"answer"?, "citations": [{type, id}], "notes": [{transaction_id, text}]}}
+//                     With cite, answers cite those transactions and carry those notes, as the
+//                     agent's code does with the notes it read from the ledger.
+//   POST /reset       forget the calls, back to "answer", no hold and nothing cited
 import { createServer } from 'node:http';
 
 const port = Number(process.env.MOCK_AGENT_PORT ?? 8201);
 let mode = 'answer';
 let holdMs = 0;
+let cite = null;
 const calls = [];
 
 const read = (req) =>
@@ -42,7 +46,8 @@ function reply(question) {
     ];
   }
   if (mode === 'quota') return [503, { error: { code: 'model_quota', message: 'The assistant is temporarily unavailable. Please try again in a moment.' } }];
-  return [200, { answer: `Live answer from the stand-in agent to: ${question}`, verified: true, citations: [], notes: [] }];
+  const answer = cite?.answer ?? `Live answer from the stand-in agent to: ${question}`;
+  return [200, { answer, verified: true, citations: cite?.citations ?? [], notes: cite?.notes ?? [] }];
 }
 
 createServer(async (req, res) => {
@@ -56,12 +61,14 @@ createServer(async (req, res) => {
     const body = await read(req);
     mode = body.mode;
     holdMs = Number(body.holdMs ?? 0);
-    return send(200, { mode, holdMs });
+    cite = body.cite ?? null;
+    return send(200, { mode, holdMs, cite });
   }
   if (req.method === 'POST' && req.url === '/reset') {
     calls.length = 0;
     mode = 'answer';
     holdMs = 0;
+    cite = null;
     return send(200, {});
   }
   if (req.method === 'POST' && (req.url === '/ask' || req.url === '/ask/stream')) {
