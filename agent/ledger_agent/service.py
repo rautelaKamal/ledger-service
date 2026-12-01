@@ -17,7 +17,7 @@ from .config import Settings
 from .dates import now_utc
 from .db import ClientContext, client_scope
 from .graph import Deps, Progress, run_question
-from .notes import CitedNote, asks_about_notes
+from .notes import CitedNote
 from .runs import RATE_WINDOW, RateLimitedError, RunRecord, insert_run, questions_in_window
 from .tools import LedgerTools
 from .verify import Citation
@@ -29,7 +29,7 @@ class AskResult:
     answer: str
     citations: list[Citation]
     verified: bool
-    notes: tuple[CitedNote, ...] = ()  # the cited transactions' notes, from the ledger (question about a purpose)
+    notes: tuple[CitedNote, ...] = ()  # the cited transactions' notes, read from the ledger by code
     # For metrics (step 7c); not part of the HTTP response.
     category: str = ""
     chat_calls: int = 0
@@ -63,11 +63,12 @@ class Assistant:
         # Injectable so the eval can time the tools; always the same read-only tools.
         self._ledger = ledger or LedgerTools(pool)
 
-    def _cited_notes(
-        self, ctx: ClientContext, question: str, verified: bool, citations: list[Citation]
-    ) -> tuple[CitedNote, ...]:
-        """For a verified answer about what a transaction was for: each cited transaction's note, in full."""
-        if not verified or not asks_about_notes(question):
+    def _cited_notes(self, ctx: ClientContext, verified: bool, citations: list[Citation]) -> tuple[CitedNote, ...]:
+        """For a verified answer, whatever the question: each cited transaction's note, in full (never via the model).
+
+        The model never sees a note and never says what a transaction was for (step 7i); the app shows these.
+        """
+        if not verified:
             return ()
         ids: list[UUID] = []
         for c in citations:
@@ -135,7 +136,7 @@ class Assistant:
             answer=outcome.answer,
             citations=outcome.citations,
             verified=outcome.verified,
-            notes=self._cited_notes(ctx, question, outcome.verified, outcome.citations),
+            notes=self._cited_notes(ctx, outcome.verified, outcome.citations),
             category=outcome.category,
             chat_calls=outcome.usage.chat_calls,
             embed_calls=outcome.usage.embed_calls,

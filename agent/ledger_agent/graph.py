@@ -45,7 +45,6 @@ from .dates import (
 from .db import ClientContext, client_scope
 from .fast import spending_answer, spending_question
 from .llm import UpstreamModelError, is_quota_error
-from .notes import asks_about_notes
 from .prompts import (
     ANSWER_INSTRUCTIONS,
     FALLBACK_TEXT,
@@ -222,7 +221,6 @@ def make_tools(
     fetched: Fetched,
     now: datetime,
     compact: bool = False,
-    include_notes: bool = False,
     asked_period: NamedPeriod | None = None,
 ) -> list[BaseTool]:
     """LangChain tools whose only arguments are the ones in the schemas above.
@@ -266,7 +264,7 @@ def make_tools(
     def list_transactions(account_id: UUID, from_date: str | None = None, to_date: str | None = None) -> str:
         start, end = period_bounds(from_date, to_date, now)
         limit = 20 if compact else DEFAULT_LIMIT
-        return dump(ledger.list_transactions(ctx, account_id, start, end, limit=limit, include_notes=include_notes))
+        return dump(ledger.list_transactions(ctx, account_id, start, end, limit=limit))
 
     def list_my_topups(from_date: str | None = None, to_date: str | None = None) -> str:
         start, end = period_bounds(from_date, to_date, now)
@@ -276,7 +274,7 @@ def make_tools(
         return as_json([t.model_dump(mode="json") for t in items])
 
     def explain_transaction(transaction_id: UUID) -> str:
-        return dump(ledger.explain_transaction(ctx, transaction_id, include_notes=include_notes))
+        return dump(ledger.explain_transaction(ctx, transaction_id))
 
     tools: list[BaseTool] = [
         StructuredTool.from_function(
@@ -447,7 +445,6 @@ def build_graph(deps: Deps, run: RunContext) -> Any:
             run.fetched,
             deps.now,
             compact=compact,
-            include_notes=asks_about_notes(state["question"]),
             asked_period=period_named_in(state["question"]),
         )
         by_name = {t.name: t for t in tools}

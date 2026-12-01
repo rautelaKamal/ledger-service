@@ -2,7 +2,7 @@
 
 import re
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import psycopg
 import pytest
@@ -262,33 +262,52 @@ NOTE_20 = (  # 20 words, legitimate
 )
 
 
-def test_a_long_note_is_returned_in_full_by_code_and_never_copied_by_the_model(
+def test_a_long_note_is_returned_in_full_by_code_and_never_seen_by_the_model(
     settings: Settings, seed: Seed, owner: psycopg.Connection[DictRow]
 ) -> None:
-    """What was it for? The answer says it in a few words and cites it; the note comes from the database."""
+    """What was it for? The answer cites the transaction and states no purpose; the note comes from the database."""
     ctx, other = seed.client(), seed.client()
     acct = seed.account(ctx, "main")
     payee = seed.account(other, "landlord")
     seed.posted("topup", seed.settlement(), acct, 2_000_000)
     tx = seed.posted("transfer", acct, payee, 900_000, note=NOTE_20)
     cite = [Citation(type="transaction", id=str(tx))]
-    copied = Answer(answer=f"₹9,000.00: {NOTE_20}.", citations=cite)
-    own_words = Answer(answer="That ₹9,000.00 was the deposit for a flat.", citations=cite)
-    script = Script(
-        rounds=[[ToolCall("explain_transaction", {"transaction_id": str(tx)})], []], answers=[copied, own_words]
-    )
-    client, _ = client_for(settings, script)
+    cited = Answer(answer="You sent ₹9,000.00; the app shows the note its sender wrote.", citations=cite)
+    script = Script(rounds=[[ToolCall("explain_transaction", {"transaction_id": str(tx)})], []], answers=[cited])
+    client, chat = client_for(settings, script)
     with client:
         res = client.post(
             "/ask", json={"question": "What was my ₹9,000.00 transfer for?"}, headers={"X-Client-Id": ctx.client_id}
         )
     body = res.json()
     assert res.status_code == 200 and body["verified"] is True
-    assert body["answer"] == own_words.answer and not copies_a_note(body["answer"], {NOTE_20})
+    assert body["answer"] == cited.answer and not copies_a_note(body["answer"], {NOTE_20})
     assert body["notes"] == [{"transaction_id": str(tx), "text": NOTE_20}]  # in full, from the ledger
+    assert not any("two bedroom flat" in str(m.content) for p in chat.prompts for m in p)
 
 
-def test_no_note_is_returned_when_the_question_is_not_about_one(settings: Settings, seed: Seed) -> None:
+def test_the_cited_notes_come_back_whatever_the_question(settings: Settings, seed: Seed) -> None:
+    """Step 7i: no question-wording gate. Every verified answer carries its cited transactions' notes, by code."""
+    ctx, other = seed.client(), seed.client()
+    acct = seed.account(ctx, "main")
+    seed.posted("topup", seed.settlement(), acct, 2_000_000)
+    landlord = seed.account(other, "landlord")
+    tx = seed.posted("transfer", acct, landlord, 900_000, note=NOTE_20, created_at=NOW - timedelta(days=1))
+    cite = [Citation(type="transaction", id=str(tx))]
+    script = Script(
+        rounds=[[ToolCall("list_transactions", {"account_id": str(acct)})], []],
+        answers=[Answer(answer="Your latest transfer sent ₹9,000.00.", citations=cite)],
+    )
+    client, chat = client_for(settings, script)
+    with client:
+        res = client.post("/ask", json={"question": "Show my latest transfer."}, headers={"X-Client-Id": ctx.client_id})
+    body = res.json()
+    assert res.status_code == 200 and body["verified"] is True
+    assert body["notes"] == [{"transaction_id": str(tx), "text": NOTE_20}]
+    assert not any("two bedroom flat" in str(m.content) for p in chat.prompts for m in p)  # never shown to the model
+
+
+def test_no_note_is_returned_for_an_answer_that_is_not_verified(settings: Settings, seed: Seed) -> None:
     ctx, other = seed.client(), seed.client()
     acct = seed.account(ctx, "main")
     seed.posted("topup", seed.settlement(), acct, 2_000_000)

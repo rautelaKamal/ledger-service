@@ -9,6 +9,10 @@ opening and closing balances) is done here, in SQL, never by a model.
 "Not found" covers both "does not exist" and "not yours": the views simply do
 not contain other clients' rows, so the tools cannot tell the difference, and
 neither can the caller.
+
+No tool returns a transaction's note (step 7i): it is text another client can
+write, and with no note in its context the model has no purpose to state or
+paraphrase. Only notes_of reads notes, for /ask to show the client (service.py).
 """
 
 from datetime import UTC, date, datetime
@@ -21,14 +25,9 @@ from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, ConfigDict
 
 from .db import ClientContext, client_scope
-from .notes import UserNote
 
 DEFAULT_LIMIT = 50
 MAX_LIMIT = 200
-
-
-def _note(text: str | None, include: bool) -> UserNote | None:
-    return UserNote(text=text) if include and text else None
 
 
 class NotFoundError(Exception):
@@ -112,7 +111,6 @@ class TransactionSummary(BaseModel):
     transaction_id: UUID
     kind: Literal["transfer", "topup", "refund", "opening"]
     status: Literal["pending", "posted", "failed"]
-    note: UserNote | None  # only when the question asks for notes (include_notes)
     created_at: datetime
     posted_at: datetime | None
     # 'in'/'out' for a posted movement on this account; None for a top-up that has no entries yet
@@ -185,7 +183,6 @@ class TransactionDetail(BaseModel):
     transaction_id: UUID
     kind: Literal["transfer", "topup", "refund", "opening"]
     status: Literal["pending", "posted", "failed"]
-    note: UserNote | None  # only when the question asks for notes (include_notes)
     created_at: datetime
     posted_at: datetime | None
     legs: list[Leg]
@@ -229,12 +226,8 @@ class LedgerTools:
         from_: datetime | None = None,
         to: datetime | None = None,
         limit: int = DEFAULT_LIMIT,
-        include_notes: bool = False,
     ) -> TransactionsReport:
-        """Movements on one account, newest first, within [from_, to), with period totals.
-
-        Notes are left out unless include_notes: they are text other clients can write (notes.py).
-        """
+        """Movements on one account, newest first, within [from_, to), with period totals. No notes."""
         limit = max(1, min(limit, MAX_LIMIT))
         from_ = from_ or datetime(1970, 1, 1, tzinfo=UTC)
         to = to or datetime(9999, 12, 31, tzinfo=UTC)
@@ -245,7 +238,7 @@ class LedgerTools:
             # Posted movements: the client's own leg on this account, plus the other side.
             moved = conn.execute(
                 """
-                SELECT t.id, t.kind, t.status, t.note, t.created_at, t.posted_at,
+                SELECT t.id, t.kind, t.status, t.created_at, t.posted_at,
                        e.direction, e.amount_paise,
                        (SELECT o.account_id FROM agent_entries o
                          WHERE o.transaction_id = t.id AND o.account_id <> e.account_id
@@ -261,7 +254,7 @@ class LedgerTools:
             # Top-ups that have no entries (yet, or ever): pending and failed ones.
             waiting = conn.execute(
                 """
-                SELECT t.id, t.kind, t.status, t.note, t.created_at, t.posted_at, u.amount_paise
+                SELECT t.id, t.kind, t.status, t.created_at, t.posted_at, u.amount_paise
                   FROM agent_topups u
                   JOIN agent_transactions t ON t.id = u.transaction_id
                  WHERE u.account_id = %s AND u.status <> 'posted'
@@ -297,7 +290,6 @@ class LedgerTools:
                 transaction_id=r["id"],
                 kind=r["kind"],
                 status=r["status"],
-                note=_note(r["note"], include_notes),
                 created_at=r["created_at"],
                 posted_at=r["posted_at"],
                 # a credit on my account is money IN, a debit is money OUT
@@ -311,7 +303,6 @@ class LedgerTools:
                 transaction_id=r["id"],
                 kind=r["kind"],
                 status=r["status"],
-                note=_note(r["note"], include_notes),
                 created_at=r["created_at"],
                 posted_at=r["posted_at"],
                 direction=None,
@@ -421,12 +412,10 @@ class LedgerTools:
             for r in rows
         ]
 
-    def explain_transaction(
-        self, ctx: ClientContext, transaction_id: UUID, include_notes: bool = False
-    ) -> TransactionDetail:
+    def explain_transaction(self, ctx: ClientContext, transaction_id: UUID) -> TransactionDetail:
         with client_scope(self._pool, ctx) as conn:
             tx = conn.execute(
-                "SELECT id, kind, status, note, created_at, posted_at FROM agent_transactions WHERE id = %s",
+                "SELECT id, kind, status, created_at, posted_at FROM agent_transactions WHERE id = %s",
                 (transaction_id,),
             ).fetchone()
             if tx is None:
@@ -447,7 +436,6 @@ class LedgerTools:
             transaction_id=tx["id"],
             kind=tx["kind"],
             status=tx["status"],
-            note=_note(tx["note"], include_notes),
             created_at=tx["created_at"],
             posted_at=tx["posted_at"],
             legs=[
