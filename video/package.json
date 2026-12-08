@@ -3,8 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "studio": "remotion studio src/index.ts",
-    "check": "node scripts/check.mjs",
+    "studio": "npx tsx scripts/extract-eval.ts && remotion studio src/index.ts",
+    "eval": "tsx scripts/extract-eval.ts",
+    "check": "tsx scripts/extract-eval.ts && tsx scripts/check.ts",
     "render": "npm run check && remotion render src/index.ts LedgerDemo out/ledger-demo.mp4 --codec h264 --crf 18",
     "still": "remotion still src/index.ts LedgerDemo"
   },
