@@ -1,0 +1,25 @@
+{
+  "name": "ledger-service-video",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "studio": "npx tsx scripts/extract-eval.ts && remotion studio src/index.ts",
+    "eval": "tsx scripts/extract-eval.ts",
+    "check": "tsx scripts/extract-eval.ts && tsx scripts/check.ts",
+    "render": "npm run check && remotion render src/index.ts LedgerDemo out/ledger-demo.mp4 --codec h264 --crf 18",
+    "still": "remotion still src/index.ts LedgerDemo"
+  },
+  "dependencies": {
+    "@fontsource/hind": "^5.3.1",
+    "@fontsource/rajdhani": "^5.3.1",
+    "@remotion/cli": "^4.0.549",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "remotion": "^4.0.549"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.32",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}
