@@ -2,7 +2,7 @@
 
 - **Format:** 16:9, 1920×1080, 30 fps, Remotion. **2250 frames = 75.0 s.**
 - **Audience:** engineers and hiring managers. No voiceover; on-screen text carries it.
-- **Line:** "A payments ledger that stays correct under failure, with an AI assistant that can't lie about money."
+- **Line:** "A payments ledger that stays correct under failure, with an AI assistant whose every number is checked against the ledger."
 - **Rule:** every screen is a real screenshot from `docs/images/`; every number is copied character for character from the doc named next to it.
 
 ## Five openings (Launchscene references)
